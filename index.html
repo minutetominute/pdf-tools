@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two-Sheeter</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #1b1a17;
+      --muted: #6b6860;
+      --line: #d9d5cc;
+      --paper: #f7f5f0;
+      --card: #fffefa;
+      --accent: #1f5c3a;
+      --accent-hover: #17462c;
+      --danger: #9b2c1f;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 32px 20px;
+      background: var(--paper);
+      color: var(--ink);
+      font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    main {
+      width: 100%;
+      max-width: 540px;
+    }
+
+    h1 {
+      margin: 0 0 6px;
+      font-size: 28px;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+    }
+
+    .lede {
+      margin: 0 0 28px;
+      color: var(--muted);
+    }
+
+    .drop {
+      position: relative;
+      display: grid;
+      gap: 4px;
+      padding: 38px 24px;
+      border: 1.5px dashed var(--line);
+      border-radius: 12px;
+      background: var(--card);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 120ms ease, background 120ms ease;
+    }
+
+    .drop:hover,
+    .drop:focus-within,
+    .drop.is-dragging {
+      border-color: var(--accent);
+      background: #f4faf6;
+      outline: none;
+    }
+
+    .drop input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .drop > span {
+      pointer-events: none;
+    }
+
+    .drop-title {
+      font-weight: 600;
+    }
+
+    .drop-sub {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .file-info {
+      margin: 12px 2px 0;
+      color: var(--muted);
+      font-size: 14px;
+      overflow-wrap: anywhere;
+    }
+
+    .option {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      margin: 14px 2px 0;
+      color: var(--muted);
+      font-size: 14px;
+      cursor: pointer;
+    }
+
+    .option[hidden] {
+      display: none;
+    }
+
+    .option input {
+      margin: 3px 0 0;
+      accent-color: var(--accent);
+    }
+
+    .option:has(input:disabled) {
+      cursor: default;
+    }
+
+    .option-note {
+      color: var(--ink);
+    }
+
+    .option strong {
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    button,
+    .download {
+      display: block;
+      width: 100%;
+      margin-top: 16px;
+      padding: 13px 18px;
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      text-align: center;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background 120ms ease;
+    }
+
+    button:hover:not(:disabled),
+    .download:hover {
+      background: var(--accent-hover);
+    }
+
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+
+    .status {
+      min-height: 1.5em;
+      margin: 14px 2px 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    .status.is-error {
+      color: var(--danger);
+    }
+
+    footer {
+      margin-top: 30px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Two-Sheeter</h1>
+    <p class="lede">Make a landscape 11 × 8.5 in sheet with two side-by-side copies of a flyer. PDF, PNG, or JPG.</p>
+
+    <label class="drop" id="drop" for="file">
+      <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
+      <span class="drop-title">Drop a PDF, PNG, or JPG here</span>
+      <span class="drop-sub">or click to choose · PDFs use page 1</span>
+    </label>
+
+    <p class="file-info" id="file-info" hidden></p>
+
+    <label class="option" id="rasterize-row" hidden>
+      <input id="rasterize" type="checkbox">
+      <span><strong>Flatten to 300 DPI</strong> — slower to make, faster to print<span class="option-note" id="rasterize-note" hidden><br>This PDF has security restrictions, so it will be flattened.</span></span>
+    </label>
+
+    <button id="convert" type="button" disabled>Make two-sheeter</button>
+
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+
+    <a class="download" id="download" hidden download>Download two-sheeter</a>
+
+    <footer>Everything runs in your browser. Nothing is uploaded.</footer>
+  </main>
+
+  <!-- Classic script on purpose: module imports of local files are blocked
+       when this page is opened from disk (file://). -->
+  <script src="converter.js"></script>
+  <script type="module">
+    const drop = document.getElementById('drop');
+    const input = document.getElementById('file');
+    const fileInfo = document.getElementById('file-info');
+    const rasterize = document.getElementById('rasterize');
+    const rasterizeRow = document.getElementById('rasterize-row');
+    const rasterizeNote = document.getElementById('rasterize-note');
+    const convert = document.getElementById('convert');
+    const status = document.getElementById('status');
+    const download = document.getElementById('download');
+
+    let bytes = null;
+    let fileName = 'flyer.pdf';
+    let selectedKind = null;
+    let downloadUrl = null;
+    // Bumped on every file selection so slower, older async work is discarded.
+    let selection = 0;
+    // The user's own flatten choice, restored after an encrypted PDF forces it on.
+    let wantsFlatten = rasterize.checked;
+
+    const { inspectFile, makeTwoSheeter } = window.TwoSheeter ?? {};
+    if (!inspectFile) {
+      // Never fail silently: the file picker is plain HTML and still opens.
+      convert.disabled = true;
+      setStatus('Could not load converter.js. Keep it in the same folder as this page and reload.', true);
+    }
+
+    rasterize.addEventListener('change', () => {
+      wantsFlatten = rasterize.checked;
+    });
+
+    function setForcedFlatten(forced) {
+      rasterize.disabled = forced;
+      rasterize.checked = forced || wantsFlatten;
+      rasterizeNote.hidden = !forced;
+    }
+
+    const inches = (n) => (Math.round(n * 100) / 100).toString();
+
+    function setStatus(message, isError = false) {
+      status.textContent = message;
+      status.classList.toggle('is-error', isError);
+    }
+
+    function resetDownload() {
+      if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+      downloadUrl = null;
+      download.hidden = true;
+      download.removeAttribute('href');
+    }
+
+    function outputName(name) {
+      return `${name.replace(/\.(pdf|png|jpe?g)$/i, '') || 'flyer'}-two-sheeter.pdf`;
+    }
+
+    async function selectFile(file) {
+      if (!file || !inspectFile) return;
+
+      const id = ++selection;
+      resetDownload();
+      selectedKind = null;
+      rasterizeRow.hidden = true;
+
+      const isSupported =
+        /\.(pdf|png|jpe?g)$/i.test(file.name) ||
+        ['application/pdf', 'image/png', 'image/jpeg'].includes(file.type);
+      if (!isSupported) {
+        bytes = null;
+        convert.disabled = true;
+        fileInfo.hidden = true;
+        setStatus('Please choose a PDF, PNG, or JPG.', true);
+        return;
+      }
+
+      fileName = file.name;
+      convert.disabled = true;
+      convert.textContent = 'Make two-sheeter';
+      fileInfo.hidden = true;
+      setStatus('Reading file…');
+
+      bytes = null;
+
+      try {
+        const fileBytes = new Uint8Array(await file.arrayBuffer());
+        const info = await inspectFile(fileBytes);
+        if (id !== selection) return;
+
+        if (info.kind === 'pdf') {
+          const pageNote = info.pageCount > 1 ? ` · using page 1 of ${info.pageCount}` : '';
+          fileInfo.textContent = `${fileName} · ${inches(info.widthInches)} × ${inches(info.heightInches)} in${pageNote}`;
+          setForcedFlatten(info.encrypted);
+          rasterizeRow.hidden = false;
+        } else {
+          fileInfo.textContent = `${fileName} · ${info.widthPixels} × ${info.heightPixels} px`;
+        }
+
+        bytes = fileBytes;
+        selectedKind = info.kind;
+        fileInfo.hidden = false;
+        convert.disabled = false;
+        setStatus('');
+      } catch (error) {
+        if (id !== selection) return;
+        setStatus(friendlyError(error), true);
+      }
+    }
+
+    function friendlyError(error) {
+      const text = `${error?.name || ''} ${error?.message || ''}`;
+      if (/encrypt/i.test(text)) {
+        return 'That PDF is password-protected or encrypted. Remove the protection and try again.';
+      }
+      return error?.message || 'Something went wrong while reading that file.';
+    }
+
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      input.value = '';
+      selectFile(file);
+    });
+
+    for (const eventName of ['dragenter', 'dragover']) {
+      drop.addEventListener(eventName, (event) => {
+        event.preventDefault();
+        drop.classList.add('is-dragging');
+      });
+    }
+
+    for (const eventName of ['dragleave', 'drop']) {
+      drop.addEventListener(eventName, (event) => {
+        event.preventDefault();
+        drop.classList.remove('is-dragging');
+      });
+    }
+
+    drop.addEventListener('drop', (event) => {
+      const file = event.dataTransfer?.files?.[0];
+      if (file) selectFile(file);
+    });
+
+    window.addEventListener('dragover', (event) => event.preventDefault());
+    window.addEventListener('drop', (event) => event.preventDefault());
+
+    convert.addEventListener('click', async () => {
+      if (!bytes) return;
+
+      const id = selection;
+      const name = fileName;
+      const flatten = rasterize.checked && selectedKind === 'pdf';
+
+      resetDownload();
+      convert.disabled = true;
+      convert.textContent = 'Making sheet…';
+      setStatus(flatten ? 'Rasterizing page 1 at 300 DPI…' : 'Embedding the flyer twice…');
+
+      try {
+        const output = await makeTwoSheeter(bytes, { rasterize: flatten });
+        // A different file was chosen meanwhile; drop this result.
+        if (id !== selection) return;
+
+        const blob = new Blob([output], { type: 'application/pdf' });
+        downloadUrl = URL.createObjectURL(blob);
+        download.href = downloadUrl;
+        download.download = outputName(name);
+        download.textContent = `Download ${download.download}`;
+        download.hidden = false;
+        setStatus(
+          flatten
+            ? 'Done — flattened to 300 DPI on an 11 × 8.5 in sheet.'
+            : 'Done — 11 × 8.5 in, two copies side by side.',
+        );
+
+        download.click();
+      } catch (error) {
+        if (id === selection) setStatus(friendlyError(error), true);
+      } finally {
+        // If a newer file was chosen, selectFile owns the button state now.
+        if (id === selection) {
+          convert.disabled = false;
+          convert.textContent = 'Make another two-sheeter';
+        }
+      }
+    });
+  </script>
+</body>
+</html>

@@ -181,6 +181,13 @@
       font-size: 13px;
       text-align: center;
     }
+
+    .build {
+      display: block;
+      margin-top: 4px;
+      font-size: 12px;
+      opacity: 0.8;
+    }
   </style>
 </head>
 <body>
@@ -212,11 +219,15 @@
 
     <a class="download" id="download" hidden download>Download two-sheeter</a>
 
-    <footer>Everything runs in your browser. Nothing is uploaded.</footer>
+    <footer>
+      Everything runs in your browser. Nothing is uploaded.
+      <span class="build" id="build"></span>
+    </footer>
   </main>
 
   <!-- Classic script on purpose: module imports of local files are blocked
        when this page is opened from disk (file://). -->
+  <script src="version.js"></script>
   <script src="converter.js"></script>
   <script type="module">
     const drop = document.getElementById('drop');
@@ -240,6 +251,19 @@
     let selection = 0;
     // The user's own flatten choice, restored after an encrypted PDF forces it on.
     let wantsFlatten = rasterize.checked;
+
+    const build = document.getElementById('build');
+    const buildInfo = globalThis.TwoSheeterBuild;
+    if (build && buildInfo) {
+      const label =
+        buildInfo.version && buildInfo.version !== 'dev'
+          ? `build ${buildInfo.version}`
+          : 'dev build';
+      const parts = [label];
+      if (buildInfo.commit) parts.push(buildInfo.commit);
+      if (buildInfo.builtAt) parts.push(String(buildInfo.builtAt).slice(0, 10));
+      build.textContent = parts.join(' · ');
+    }
 
     const { inspectFile, makeTwoSheeter } = window.TwoSheeter ?? {};
     if (!inspectFile) {

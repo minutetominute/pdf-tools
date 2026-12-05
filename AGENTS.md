@@ -13,6 +13,7 @@ Current status: implemented and working; tested for the cases listed below.
 ## Files
 
 - `two-sheeter/index.html` — UI only: drag/drop + file picker, file info, “Flatten to 300 DPI” checkbox (PDF only), “Double-sided” checkbox, convert button, status, download link. Loads `converter.js` with a classic `<script src>`, then an inline module script reads `window.TwoSheeter`. If that global is missing, it shows an error instead of failing silently.
+- `two-sheeter/version.js` — tiny classic script that sets `globalThis.TwoSheeterBuild` (`version`, `commit`, `builtAt`). The committed copy is a dev fallback; the Pages workflow rewrites it in `_site/` with the run number, commit SHA, and UTC build time. `index.html` shows it in the footer and tolerates the global being absent.
 - `two-sheeter/converter.js` — all conversion logic. **A classic script, not an ES module**: no `import`/`export`, wrapped in an IIFE, and exposing `globalThis.TwoSheeter`. pdf-lib and pdf.js are loaded lazily with dynamic `import()` from the CDN and cached. No DOM access except the optional raster path (`document.createElement('canvas')`). Don't turn it back into a module: browsers block module imports of local files on `file://`, which made the page silently do nothing when opened from disk.
 - No `package.json`, tests, or build tooling. The sibling `infra/` directory is unrelated, and `/Users/jose/dev/np` is not currently a git repo.
 
@@ -79,7 +80,12 @@ Encrypted PDFs: `loadWithPdfLib` returns `null` when pdf-lib reports encryption,
 
 ## Deployment
 
-Push the contents of `two-sheeter/` (`index.html` + `converter.js`) together to a static host, or just share the two files in one folder. For GitHub Pages: Settings → Pages → Deploy from branch → root. Both CDNs must be reachable at runtime.
+Push the contents of `two-sheeter/` (`index.html` + `version.js` + `converter.js`) together to a static host, or just share the files in one folder. Both CDNs must be reachable at runtime.
+
+This repo (`minutetominute/pdf-tools`) has its site at the repo root, so there is no bundler or real build step. Two ways to publish with GitHub Pages:
+
+- **GitHub Actions (recommended):** `.github/workflows/pages.yml` runs on pushes to `main` (or manually via **Run workflow**). It copies `index.html` + `converter.js` into `_site/`, writes a build-stamped `version.js` (run number + short SHA + UTC time), uploads it with `actions/upload-pages-artifact`, and deploys with `actions/deploy-pages`. One-time setup: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+- **Deploy from branch:** **Settings → Pages → Deploy from branch → `main` → `/ (root)`**. This publishes the repo root, including `AGENTS.md` and `.github/` (harmless but not needed).
 
 ## Testing notes
 

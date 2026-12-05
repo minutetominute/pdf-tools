@@ -324,35 +324,42 @@ async function loadWithPdfLib(bytes) {
   }
 }
 
-async function rasterizePdfPage(bytes) {
+async function renderPdfPage(doc, pageNumber) {
+  const page = await doc.getPage(pageNumber);
+  const base = page.getViewport({ scale: 1 });
+  const fit = Math.min(SLOT_WIDTH / base.width, SLOT_HEIGHT / base.height);
+  const viewport = page.getViewport({ scale: (RASTER_DPI / POINTS_PER_INCH) * fit });
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('This browser cannot rasterize PDFs.');
+
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: context, viewport, intent: 'print' }).promise;
+
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (result) => (result ? resolve(result) : reject(new Error('Could not rasterize that PDF.'))),
+      'image/jpeg',
+      0.95,
+    );
+  });
+
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+// Renders page 1 for the front, and page 2 (or page 1 again) for the back.
+async function rasterizePdfPages(bytes, doubleSided) {
   const doc = await openWithPdfJs(bytes);
 
   try {
-    const page = await doc.getPage(1);
-    const base = page.getViewport({ scale: 1 });
-    const fit = Math.min(SLOT_WIDTH / base.width, SLOT_HEIGHT / base.height);
-    const viewport = page.getViewport({ scale: (RASTER_DPI / POINTS_PER_INCH) * fit });
-
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('This browser cannot rasterize PDFs.');
-
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvasContext: context, viewport, intent: 'print' }).promise;
-
-    const blob = await new Promise((resolve, reject) => {
-      canvas.toBlob(
-        (result) => (result ? resolve(result) : reject(new Error('Could not rasterize that PDF.'))),
-        'image/jpeg',
-        0.95,
-      );
-    });
-
-    return new Uint8Array(await blob.arrayBuffer());
+    const front = await renderPdfPage(doc, 1);
+    const back = doubleSided ? await renderPdfPage(doc, doc.numPages >= 2 ? 2 : 1) : null;
+    return { front, back };
   } finally {
     await doc.destroy();
   }
@@ -411,52 +418,64 @@ async function inspectFile(bytes) {
   };
 }
 
-async function makeTwoSheeter(bytes, { rasterize = false } = {}) {
+function drawImageSheet(out, embedded, orientation) {
+  const sheet = out.addPage([SHEET_WIDTH, SHEET_HEIGHT]);
+  const { width, height } = embedded.size();
+
+  for (const slotX of [0, SLOT_WIDTH]) {
+    sheet.drawImage(embedded, imagePlacement(width, height, orientation, slotX));
+  }
+}
+
+async function drawVectorSheet(out, sourcePage) {
+  const sheet = out.addPage([SHEET_WIDTH, SHEET_HEIGHT]);
+  const { left, bottom, right, top, rotation, shownWidth, shownHeight } =
+    pageGeometry(sourcePage);
+  const embedded = await out.embedPage(sourcePage, { left, bottom, right, top });
+
+  for (const slotX of [0, SLOT_WIDTH]) {
+    const { x, y, scale } = pagePlacement(shownWidth, shownHeight, rotation, slotX);
+    sheet.drawPage(embedded, {
+      x,
+      y,
+      xScale: scale,
+      yScale: scale,
+      rotate: degrees(-rotation),
+    });
+  }
+}
+
+async function makeTwoSheeter(bytes, { rasterize = false, doubleSided = false } = {}) {
   const type = fileType(bytes);
   if (!type) throw new Error("That file isn't a PDF, PNG, or JPG.");
 
   const { PDFDocument } = await pdfLibModule();
   const out = await PDFDocument.create();
-  const sheet = out.addPage([SHEET_WIDTH, SHEET_HEIGHT]);
 
-  // Encrypted PDFs can't be embedded as vectors, so they are always flattened.
-  const sourceDoc = type === 'pdf' && !rasterize ? await loadWithPdfLib(bytes) : null;
+  if (type === 'pdf') {
+    // Encrypted PDFs can't be embedded as vectors, so they are always flattened.
+    const sourceDoc = rasterize ? null : await loadWithPdfLib(bytes);
 
-  if (type === 'pdf' && !sourceDoc) {
-    const rasterized = await rasterizePdfPage(bytes);
-    const embedded = await out.embedJpg(rasterized);
-    const { width, height } = embedded.size();
+    if (!sourceDoc) {
+      const { front, back } = await rasterizePdfPages(bytes, doubleSided);
+      drawImageSheet(out, await out.embedJpg(front), 1);
+      if (doubleSided) drawImageSheet(out, await out.embedJpg(back), 1);
+    } else {
+      const pages = sourceDoc.getPages();
+      if (pages.length === 0) throw new Error('That PDF has no pages.');
 
-    for (const slotX of [0, SLOT_WIDTH]) {
-      sheet.drawImage(embedded, imagePlacement(width, height, 1, slotX));
-    }
-  } else if (type === 'pdf') {
-    const pages = sourceDoc.getPages();
-    if (pages.length === 0) throw new Error('That PDF has no pages.');
-
-    const sourcePage = pages[0];
-    const { left, bottom, right, top, rotation, shownWidth, shownHeight } =
-      pageGeometry(sourcePage);
-    const embedded = await out.embedPage(sourcePage, { left, bottom, right, top });
-
-    for (const slotX of [0, SLOT_WIDTH]) {
-      const { x, y, scale } = pagePlacement(shownWidth, shownHeight, rotation, slotX);
-      sheet.drawPage(embedded, {
-        x,
-        y,
-        xScale: scale,
-        yScale: scale,
-        rotate: degrees(-rotation),
-      });
+      await drawVectorSheet(out, pages[0]);
+      if (doubleSided) {
+        // Use page 2 as the back when present; otherwise repeat page 1.
+        await drawVectorSheet(out, pages.length >= 2 ? pages[1] : pages[0]);
+      }
     }
   } else {
     const embedded = type === 'png' ? await out.embedPng(bytes) : await out.embedJpg(bytes);
-    const { width, height } = embedded.size();
     const orientation = type === 'jpg' ? jpegInfo(bytes).orientation : 1;
 
-    for (const slotX of [0, SLOT_WIDTH]) {
-      sheet.drawImage(embedded, imagePlacement(width, height, orientation, slotX));
-    }
+    drawImageSheet(out, embedded, orientation);
+    if (doubleSided) drawImageSheet(out, embedded, orientation);
   }
 
   out.setTitle('Two-sheeter');

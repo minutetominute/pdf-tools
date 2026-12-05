@@ -123,6 +123,12 @@
       color: var(--ink);
     }
 
+    .option-hint {
+      display: block;
+      margin-top: 2px;
+      font-size: 13px;
+    }
+
     .option strong {
       color: var(--ink);
       font-weight: 600;
@@ -180,7 +186,7 @@
 <body>
   <main>
     <h1>Two-Sheeter</h1>
-    <p class="lede">Make a landscape 11 × 8.5 in sheet with two side-by-side copies of a flyer. PDF, PNG, or JPG.</p>
+    <p class="lede">Make a landscape 11 × 8.5 in sheet with two side-by-side copies of a flyer. PDF, PNG, or JPG — optionally double-sided.</p>
 
     <label class="drop" id="drop" for="file">
       <input id="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
@@ -193,6 +199,11 @@
     <label class="option" id="rasterize-row" hidden>
       <input id="rasterize" type="checkbox">
       <span><strong>Flatten to 300 DPI</strong> — slower to make, faster to print<span class="option-note" id="rasterize-note" hidden><br>This PDF has security restrictions, so it will be flattened.</span></span>
+    </label>
+
+    <label class="option" id="double-sided-row" hidden>
+      <input id="double-sided" type="checkbox">
+      <span><strong>Double-sided</strong> — print copies on both sides of the sheet<span class="option-note" id="double-sided-note" hidden></span><span class="option-hint">When printing, choose <strong>flip on short edge</strong>.</span></span>
     </label>
 
     <button id="convert" type="button" disabled>Make two-sheeter</button>
@@ -214,6 +225,9 @@
     const rasterize = document.getElementById('rasterize');
     const rasterizeRow = document.getElementById('rasterize-row');
     const rasterizeNote = document.getElementById('rasterize-note');
+    const doubleSided = document.getElementById('double-sided');
+    const doubleSidedRow = document.getElementById('double-sided-row');
+    const doubleSidedNote = document.getElementById('double-sided-note');
     const convert = document.getElementById('convert');
     const status = document.getElementById('status');
     const download = document.getElementById('download');
@@ -244,6 +258,16 @@
       rasterizeNote.hidden = !forced;
     }
 
+    function setDoubleSidedNote(info) {
+      doubleSidedNote.textContent =
+        info.kind !== 'pdf'
+          ? ' (same image on both sides)'
+          : info.pageCount > 1
+            ? ' (back uses page 2)'
+            : ' (back repeats page 1)';
+      doubleSidedNote.hidden = false;
+    }
+
     const inches = (n) => (Math.round(n * 100) / 100).toString();
 
     function setStatus(message, isError = false) {
@@ -258,8 +282,9 @@
       download.removeAttribute('href');
     }
 
-    function outputName(name) {
-      return `${name.replace(/\.(pdf|png|jpe?g)$/i, '') || 'flyer'}-two-sheeter.pdf`;
+    function outputName(name, doubleSided) {
+      const base = name.replace(/\.(pdf|png|jpe?g)$/i, '') || 'flyer';
+      return `${base}-two-sheeter${doubleSided ? '-double-sided' : ''}.pdf`;
     }
 
     async function selectFile(file) {
@@ -269,6 +294,7 @@
       resetDownload();
       selectedKind = null;
       rasterizeRow.hidden = true;
+      doubleSidedRow.hidden = true;
 
       const isSupported =
         /\.(pdf|png|jpe?g)$/i.test(file.name) ||
@@ -303,6 +329,8 @@
           fileInfo.textContent = `${fileName} · ${info.widthPixels} × ${info.heightPixels} px`;
         }
 
+        setDoubleSidedNote(info);
+        doubleSidedRow.hidden = false;
         bytes = fileBytes;
         selectedKind = info.kind;
         fileInfo.hidden = false;
@@ -356,28 +384,31 @@
       const id = selection;
       const name = fileName;
       const flatten = rasterize.checked && selectedKind === 'pdf';
+      const isDoubleSided = doubleSided.checked;
 
       resetDownload();
       convert.disabled = true;
       convert.textContent = 'Making sheet…';
-      setStatus(flatten ? 'Rasterizing page 1 at 300 DPI…' : 'Embedding the flyer twice…');
+      setStatus(
+        flatten
+          ? `Rasterizing ${isDoubleSided ? 'both sides' : 'page 1'} at 300 DPI…`
+          : 'Embedding the flyer twice…',
+      );
 
       try {
-        const output = await makeTwoSheeter(bytes, { rasterize: flatten });
+        const output = await makeTwoSheeter(bytes, { rasterize: flatten, doubleSided: isDoubleSided });
         // A different file was chosen meanwhile; drop this result.
         if (id !== selection) return;
 
         const blob = new Blob([output], { type: 'application/pdf' });
         downloadUrl = URL.createObjectURL(blob);
         download.href = downloadUrl;
-        download.download = outputName(name);
+        download.download = outputName(name, isDoubleSided);
         download.textContent = `Download ${download.download}`;
         download.hidden = false;
-        setStatus(
-          flatten
-            ? 'Done — flattened to 300 DPI on an 11 × 8.5 in sheet.'
-            : 'Done — 11 × 8.5 in, two copies side by side.',
-        );
+        const sides = isDoubleSided ? 'double-sided, ' : '';
+        const how = flatten ? 'flattened to 300 DPI' : 'two copies side by side';
+        setStatus(`Done — ${sides}${how} on 11 × 8.5 in.`);
 
         download.click();
       } catch (error) {
